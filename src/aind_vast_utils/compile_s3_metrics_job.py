@@ -167,9 +167,9 @@ class JobSettings(
         description="Host for data asset metadata index",
     )
     docdb_version: str = Field(
-        default = "v2",
-        title = "DocDB Version",
-        description="Metadata index version to use"
+        default="v2",
+        title="DocDB Version",
+        description="Metadata index version to use",
     )
     spark_configs: Dict[str, str] = Field(
         {
