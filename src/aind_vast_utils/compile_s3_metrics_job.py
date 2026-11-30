@@ -166,6 +166,11 @@ class JobSettings(
         title="DocDB Host",
         description="Host for data asset metadata index",
     )
+    docdb_version: str = Field(
+        default="v2",
+        title="DocDB Version",
+        description="Metadata index version to use",
+    )
     spark_configs: Dict[str, str] = Field(
         {
             "spark.app.name": "S3InventoryMetrics",
@@ -203,7 +208,7 @@ class CompileS3MetricsJob:
         """
         bucket = self.job_settings.bucket
         docdb_api_client = MetadataDbClient(
-            host=self.job_settings.docdb_host,
+            host=self.job_settings.docdb_host, version="v2"
         )
         filter_query = {"location": {"$regex": f"^s3://{bucket}"}}
         projection = {"location": 1, "data_description.project_name": 1}
