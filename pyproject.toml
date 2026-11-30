@@ -32,7 +32,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     'numpy>=1.26,<2.0.0',
-    'pyarrow==26.0.1',
+    'pyarrow==21.0.0',
     'black',
     'coverage',
     'flake8',
