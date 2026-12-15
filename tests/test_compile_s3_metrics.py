@@ -104,9 +104,6 @@ class TestOutputTarget(unittest.TestCase):
         self.assertEqual("explicit_user", model.db_username)
         self.assertEqual("secret_pw", model.db_password.get_secret_value())
 
-    @patch.dict(
-        os.environ, {"AWS_OUTPUT_TARGET_SECRET_NAME": "example_secret"}
-    )
     @patch("boto3.client")
     def test_secret_not_used_for_model_instance(self, mock_client: MagicMock):
         """Tests the secret is not fetched if input is not a dict."""
@@ -116,8 +113,10 @@ class TestOutputTarget(unittest.TestCase):
             db_username="user",
             db_password=SecretStr("pw"),
         )
-        mock_client.reset_mock()
-        validated = OutputTarget.model_validate(model)
+        with patch.dict(
+            os.environ, {"AWS_OUTPUT_TARGET_SECRET_NAME": "example_secret"}
+        ):
+            validated = OutputTarget.model_validate(model)
         self.assertEqual(model, validated)
         mock_client.assert_not_called()
 
