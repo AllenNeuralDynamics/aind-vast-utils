@@ -52,6 +52,58 @@ class TestOutputTarget(unittest.TestCase):
             _ = OutputTarget(output_type="postgres", db_username="example")
         self.assertEqual(1, e.exception.error_count())
 
+    def test_postgres_secret_name_valid(self):
+        """Tests secret name can replace username and password."""
+        model = OutputTarget(
+            output_type="postgres",
+            db_url="postgres://example:5432",
+            db_secret_name="example_secret",
+        )
+        self.assertIsNone(model.db_username)
+
+    def test_postgres_secret_name_missing_url(self):
+        """Tests an error is raised if url is None."""
+        with self.assertRaises(ValidationError) as e:
+            _ = OutputTarget(
+                output_type="postgres", db_secret_name="example_secret"
+            )
+        self.assertEqual(1, e.exception.error_count())
+
+    def test_get_db_credentials_explicit(self):
+        """Tests explicit credentials are returned."""
+        model = OutputTarget(
+            output_type="postgres",
+            db_url="postgres://example:5432",
+            db_username="example_user",
+            db_password=SecretStr("12345"),
+        )
+        self.assertEqual(("example_user", "12345"), model.get_db_credentials())
+
+    @patch("boto3.client")
+    def test_get_db_credentials_from_secret(self, mock_client: MagicMock):
+        """Tests credentials are read from Secrets Manager."""
+        mock_client.return_value.get_secret_value.return_value = {
+            "SecretString": json.dumps(
+                {"username": "secret_user", "password": "secret_pw"}
+            )
+        }
+        model = OutputTarget(
+            output_type="postgres",
+            db_url="postgres://example:5432",
+            db_secret_name="example_secret",
+            db_secret_region="us-west-2",
+        )
+        self.assertEqual(
+            ("secret_user", "secret_pw"), model.get_db_credentials()
+        )
+        mock_client.assert_called_once_with(
+            "secretsmanager", region_name="us-west-2"
+        )
+        mock_client.return_value.get_secret_value.assert_called_once_with(
+            SecretId="example_secret"
+        )
+        mock_client.return_value.close.assert_called_once()
+
 
 class TestCompileS3MetricsJob(unittest.TestCase):
     """Tests CompileS3MetricsJob class."""

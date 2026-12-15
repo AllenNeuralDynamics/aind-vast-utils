@@ -37,6 +37,17 @@ class OutputTarget(BaseModel):
     db_username: Optional[str] = Field(None)
     db_password: Optional[SecretStr] = Field(None)
     db_url: Optional[str] = Field(None)
+    db_secret_name: Optional[str] = Field(
+        None,
+        description=(
+            "Name of an AWS Secrets Manager secret containing 'username' "
+            "and 'password' keys. Used when db_username and db_password "
+            "are not set."
+        ),
+    )
+    db_secret_region: Optional[str] = Field(
+        None, description="AWS region of db_secret_name."
+    )
     db_save_mode: Literal["overwrite", "append", "ignore", "errorifexists"] = (
         Field(default="overwrite")
     )
@@ -48,14 +59,39 @@ class OutputTarget(BaseModel):
             raise ValueError(
                 "output_location must be specified for parquet output_type!"
             )
-        elif self.output_type == "postgres" and any(
-            x is None
-            for x in (self.db_username, self.db_password, self.db_url)
-        ):
-            raise ValueError(
-                "db settings must be specified for postgres output_type!"
-            )
+        elif self.output_type == "postgres":
+            has_credentials = (
+                self.db_username is not None and self.db_password is not None
+            ) or self.db_secret_name is not None
+            if self.db_url is None or not has_credentials:
+                raise ValueError(
+                    "db settings must be specified for postgres "
+                    "output_type!"
+                )
         return self
+
+    def get_db_credentials(self) -> Tuple[str, str]:
+        """
+        Get the database username and password. Explicitly set values take
+        precedence. Otherwise, they are read from AWS Secrets Manager.
+
+        Returns
+        -------
+        Tuple[str, str]
+          (username, password)
+
+        """
+        if self.db_username is not None and self.db_password is not None:
+            return self.db_username, self.db_password.get_secret_value()
+        client = boto3.client(
+            "secretsmanager", region_name=self.db_secret_region
+        )
+        try:
+            response = client.get_secret_value(SecretId=self.db_secret_name)
+        finally:
+            client.close()
+        secret = json.loads(response["SecretString"])
+        return secret["username"], secret["password"]
 
 
 class JobSettings(
@@ -416,6 +452,7 @@ class CompileS3MetricsJob:
             df.write.parquet(output_location)
         else:
             logger.info("Writing to postgres database.")
+            db_username, db_password = output_target.get_db_credentials()
             properties = {
                 "user": output_target.db_username,
                 "password": output_target.db_password.get_secret_value(),
