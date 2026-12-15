@@ -52,6 +52,82 @@ class TestOutputTarget(unittest.TestCase):
             _ = OutputTarget(output_type="postgres", db_username="example")
         self.assertEqual(1, e.exception.error_count())
 
+    @patch.dict(
+        os.environ,
+        {
+            "AWS_OUTPUT_TARGET_SECRET_NAME": "example_secret",
+            "AWS_REGION": "us-west-2",
+        },
+    )
+    @patch("boto3.client")
+    def test_settings_from_secret(self, mock_client: MagicMock):
+        """Tests settings are pulled from Secrets Manager."""
+        mock_client.return_value.get_secret_value.return_value = {
+            "SecretString": json.dumps(
+                {
+                    "username": "secret_user",
+                    "password": "secret_pw",
+                    "db_url": "postgres://example:5432",
+                    "engine": "postgres",
+                }
+            )
+        }
+        model = OutputTarget(output_type="postgres", table_name="example")
+        self.assertEqual("secret_user", model.db_username)
+        self.assertEqual("secret_pw", model.db_password.get_secret_value())
+        self.assertEqual("postgres://example:5432", model.db_url)
+        self.assertEqual("example", model.table_name)
+        mock_client.assert_called_once_with(
+            "secretsmanager", region_name="us-west-2"
+        )
+        mock_client.return_value.get_secret_value.assert_called_once_with(
+            SecretId="example_secret"
+        )
+        mock_client.return_value.close.assert_called_once()
+
+    @patch.dict(
+        os.environ, {"AWS_OUTPUT_TARGET_SECRET_NAME": "example_secret"}
+    )
+    @patch("boto3.client")
+    def test_explicit_settings_take_precedence(self, mock_client: MagicMock):
+        """Tests explicitly set values override the secret."""
+        mock_client.return_value.get_secret_value.return_value = {
+            "SecretString": json.dumps(
+                {"username": "secret_user", "password": "secret_pw"}
+            )
+        }
+        model = OutputTarget(
+            output_type="postgres",
+            db_url="postgres://example:5432",
+            db_username="explicit_user",
+        )
+        self.assertEqual("explicit_user", model.db_username)
+        self.assertEqual("secret_pw", model.db_password.get_secret_value())
+
+    @patch("boto3.client")
+    def test_secret_not_used_for_model_instance(self, mock_client: MagicMock):
+        """Tests the secret is not fetched if input is not a dict."""
+        model = OutputTarget(
+            output_type="postgres",
+            db_url="postgres://example:5432",
+            db_username="user",
+            db_password=SecretStr("pw"),
+        )
+        with patch.dict(
+            os.environ, {"AWS_OUTPUT_TARGET_SECRET_NAME": "example_secret"}
+        ):
+            validated = OutputTarget.model_validate(model)
+        self.assertEqual(model, validated)
+        mock_client.assert_not_called()
+
+    @patch.dict(os.environ, {}, clear=True)
+    @patch("boto3.client")
+    def test_secret_not_used_without_env_var(self, mock_client: MagicMock):
+        """Tests the secret is not fetched if env var is not set."""
+        with self.assertRaises(ValidationError):
+            _ = OutputTarget(output_type="postgres")
+        mock_client.assert_not_called()
+
 
 class TestCompileS3MetricsJob(unittest.TestCase):
     """Tests CompileS3MetricsJob class."""

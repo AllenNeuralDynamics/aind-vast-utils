@@ -41,6 +41,30 @@ class OutputTarget(BaseModel):
         Field(default="overwrite")
     )
 
+    @model_validator(mode="before")
+    @classmethod
+    def load_settings_from_secret(cls, data: Any) -> Any:
+        """Fill settings from the AWS_OUTPUT_TARGET_SECRET_NAME secret."""
+        secret_name = os.getenv("AWS_OUTPUT_TARGET_SECRET_NAME")
+        if not secret_name or not isinstance(data, dict):
+            return data
+        client = boto3.client(
+            "secretsmanager", region_name=os.getenv("AWS_REGION")
+        )
+        try:
+            response = client.get_secret_value(SecretId=secret_name)
+        finally:
+            client.close()
+        secret = json.loads(response["SecretString"])
+        secret_settings = {
+            k: v for k, v in secret.items() if k in cls.model_fields
+        }
+        if "username" in secret:
+            secret_settings["db_username"] = secret["username"]
+        if "password" in secret:
+            secret_settings["db_password"] = secret["password"]
+        return {**secret_settings, **data}
+
     @model_validator(mode="after")
     def check_output_type_requirements(self) -> "OutputTarget":
         """Check fields are not None depending on format."""
